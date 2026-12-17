@@ -53,7 +53,8 @@ class SmoothCurveTests(unittest.TestCase):
                 self.assertLess(math.dist(actual_end,expected_end), 1e-9)
 
     def test_nurbs_stays_within_reported_analytic_error_bound(self):
-        cases = [('2GT',12),('3GT',14),('5GT',18),('2GT',20),('3GT',20),('5GT',20),('5GT',400)]
+        cases = [('1.5GT', 20), ('2GT',12),('3GT',14),('5GT',18),
+                 ('2GT',20),('3GT',20),('5GT',20),('5GT',400)]
         for model, teeth in cases:
             for count in (None,9,33,129):
                 result = self.gt.solve_groove(model,teeth,samples_per_tooth=count)

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Nominal small-pitch GT conjugate geometry, without machining allowance.
 
-The INPUT is the original Gates Unitta belt drawing (catalog pp. 46, 50, 54),
+The INPUT is the original Gates Unitta belt drawing (catalog pp. 42, 46, 50, 54),
 not a purported factory pulley groove drawing. US4515577A describes generating
 the minimum pulley cavity by sweeping the belt tooth while its pitch line rolls
 on the pulley pitch circle. This module implements that construction. It does
@@ -31,13 +31,20 @@ from . import geometry as G
 from . import spline
 
 SOURCE = 'https://www.unitta.co.jp/data/support/pdf/cat-b02-14/cat-b01-20_P014_087.pdf'
+PULLEY_CATALOG = 'https://www.unitta.co.jp/data/support/pdf/cat-b02-15-2019/dendo_cat-b02-15_P109_145.pdf'
+CAD_LIMITATIONS = 'https://www.unitta.co.jp/support/cad-download'
 PATENT = 'https://patents.google.com/patent/US4515577A/en'
 STANDARD_NOTE = ('原厂带齿尺寸 + 滚动包络的理论共轭槽；无加工间隙；'
                  '不是原厂量产轮槽认证，不能据此保证制造配合。')
 
-# Independent catalog dimensions, mm. b is the flat land BETWEEN belt teeth.
+# Independent catalog dimensions, mm. The flank offset is measured from the
+# tooth axis to the opposite-side flank center. Legacy entries supply b, the
+# flat land between teeth used by the existing solver.
 # PLD is a radial pitch-line differential, not a diametral OD reduction.
 SPECS = {
+    '1.5GT': {'pitch': 1.5, 'pld': 0.230, 'h': 0.56,
+              'root_radius': 0.12, 'flank_radius': 0.76, 'tip_radius': 0.42,
+              'flank_center_offset': 0.31, 'catalog_page': 42},
     '2GT': {'pitch': 2.0, 'pld': 0.254, 'h': 0.75, 'b': 0.40,
             'root_radius': 0.15, 'flank_radius': 1.0, 'tip_radius': 0.555,
             'catalog_page': 46},
@@ -51,7 +58,7 @@ SPECS = {
 
 
 def get_spec(model_id):
-    """Return a copy; these three pitches are not scaled from one another."""
+    """Return a copy of the dimensions for the selected pitch."""
     return dict(SPECS[model_id])
 
 
@@ -88,6 +95,11 @@ class GTResult(G.GrooveResult):
                       smooth_continuity='C2' if self.smooth_curves else None,
                       patent=PATENT,
                       nominal_belt_spec=dict(self.nominal_belt_spec or {}),
+                      pulley_catalog=PULLEY_CATALOG,
+                      pulley_catalog_printed_page={
+                          '1.5GT': 114, '2GT': 116, '3GT': 118, '5GT': 120
+                      }.get(self.model),
+                      factory_cad_limitations=CAD_LIMITATIONS,
                       machining_clearance=0.0,
                       factory_groove_certified=False)
         return result
@@ -100,12 +112,17 @@ def _belt_arcs(spec):
     internally tangent. The smaller-depth center is the catalog's flank.
     """
     rr, rf, rt = (spec['root_radius'], spec['flank_radius'], spec['tip_radius'])
-    cr = ((spec['pitch'] - spec['b']) / 2.0, rr)
     ct = (0.0, spec['h'] - rt)
-    centers = G._circle_intersect(cr, rr + rf, ct, rf - rt)
-    if len(centers) != 2:
-        raise ValueError('原厂带齿圆弧无法相切')
-    cf = min(centers, key=lambda c: c[1])
+    if 'flank_center_offset' in spec:
+        offset = spec['flank_center_offset']
+        cf = (-offset, ct[1] - math.sqrt((rf - rt) ** 2 - offset ** 2))
+        cr = (cf[0] + math.sqrt((rr + rf) ** 2 - (rr - cf[1]) ** 2), rr)
+    else:
+        cr = ((spec['pitch'] - spec['b']) / 2.0, rr)
+        centers = G._circle_intersect(cr, rr + rf, ct, rf - rt)
+        if len(centers) != 2:
+            raise ValueError('原厂带齿圆弧无法相切')
+        cf = min(centers, key=lambda c: c[1])
     pr = (cr[0] + rr * (cf[0] - cr[0]) / (rr + rf),
           cr[1] + rr * (cf[1] - cr[1]) / (rr + rf))
     pt = (cf[0] + rf * (ct[0] - cf[0]) / (rf - rt),
@@ -397,7 +414,7 @@ def prepare_smooth_profile(result):
 
 
 def solve_groove(model_id, teeth, tolerance=0.001, samples_per_tooth=None):
-    """Solve nominal 2GT/3GT/5GT; tolerance is a chord error in mm.
+    """Solve the selected GT profile; tolerance is a chord error in mm.
 
     samples_per_tooth=None uses the tolerance; otherwise use 9..513 odd points
     per complete groove and report the resulting error bound, not tolerance.
@@ -411,7 +428,7 @@ def solve_groove(model_id, teeth, tolerance=0.001, samples_per_tooth=None):
                       profile_chain=[])
     try:
         if model_id not in SPECS:
-            raise ValueError('仅支持原厂独立尺寸的 2GT、3GT、5GT')
+            raise ValueError('未知 GT 型号：{0}'.format(model_id))
         spec = get_spec(model_id)
         result.nominal_belt_spec = spec
         if isinstance(teeth, bool) or not math.isfinite(float(teeth)):
@@ -478,14 +495,13 @@ def solve_groove(model_id, teeth, tolerance=0.001, samples_per_tooth=None):
             chain.append(G.Arc((0.0, 0.0), outer, pts[-1], finish,
                                (outer * math.cos(mid_angle), outer * math.sin(mid_angle)),
                                start_angle, end_angle, True, '齿顶外圆弧'))
-        result.ok = True
         result.message = STANDARD_NOTE
         result.pitch, result.teeth = pitch, count
         result.clearance, result.od_drop, result.r_tip = 0.0, 2.0 * pld, 0.0
         result.pitch_radius, result.outer_radius = radius, outer
         result.pitch_angle, result.groove_lowest = pitch_angle, lowest
         result.groove_depth, result.hb, result.h_pd = h, h, pld
-        result.belt_half_width = (pitch - spec['b']) / 2.0
+        result.belt_half_width = arcs[0][0][0]
         result.belt_tip_lowest = lowest
         result.groove_half_width, result.tip_width = first[0], outer * land_angle
         result.exit_right, result.exit_left = first, (-first[0], first[1])
@@ -512,6 +528,7 @@ def solve_groove(model_id, teeth, tolerance=0.001, samples_per_tooth=None):
         belt_right[-1] = (0.0, -h)
         result.belt_points = belt_right + [(-x, y) for x, y in reversed(belt_right[:-1])]
         result.has_flank, result.tip_fillet = True, 0.0
+        result.ok = True
     except (ValueError, TypeError, OverflowError, KeyError) as error:
         result.message = str(error)
         result.profile_chain = []

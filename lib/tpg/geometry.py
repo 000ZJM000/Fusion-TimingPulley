@@ -141,7 +141,7 @@ class GrooveResult(object):
     )
 
     def __init__(self, **kw):
-        for k in self.__slots__:
+        for k in GrooveResult.__slots__:
             setattr(self, k, kw.get(k, None))
         if self.warnings is None:
             self.warnings = []
@@ -179,6 +179,25 @@ class GrooveResult(object):
             'groove_width': 2.0 * self.groove_half_width,
             'tip_width': self.tip_width,
         }
+
+
+class NominalResult(GrooveResult):
+    __slots__ = ('profile_chain', 'source', 'generation_method', 'nominal_parameters')
+
+    def __init__(self, source='', **kwargs):
+        super().__init__(**kwargs)
+        self.profile_chain = []
+        self.source = source
+        self.generation_method = ''
+        self.nominal_parameters = {}
+
+    def as_dict(self):
+        if not self.ok:
+            return {'ok': False, 'message': self.message, 'warnings': list(self.warnings)}
+        dimensions = super().as_dict()
+        dimensions.update(source=self.source, generation_method=self.generation_method,
+                          nominal_parameters=dict(self.nominal_parameters))
+        return dimensions
 
 
 class Arc(object):
@@ -236,6 +255,33 @@ class Line(object):
         return '<Line {0} ({1:.4f},{2:.4f})->({3:.4f},{4:.4f}) len={5:.4f}>'.format(
             self.name or '-', self.start[0], self.start[1],
             self.end[0], self.end[1], self.length)
+
+
+class QuadraticBezier:
+    """Exact quadratic segment with an optional error-bounded chord output."""
+
+    __slots__ = ('start', 'control', 'end', 'name')
+
+    def __init__(self, start, control, end, name=''):
+        self.start = start
+        self.control = control
+        self.end = end
+        self.name = name
+
+    def point(self, t):
+        u = 1.0 - t
+        return _add(_add(_scale(self.start, u * u), _scale(self.control, 2.0 * u * t)),
+                    _scale(self.end, t * t))
+
+    def cubic_controls(self):
+        # Exact degree elevation for the same cubic NURBS interface used by GT.
+        return (self.start, _add(_scale(self.start, 1.0 / 3.0), _scale(self.control, 2.0 / 3.0)),
+                _add(_scale(self.end, 1.0 / 3.0), _scale(self.control, 2.0 / 3.0)), self.end)
+
+    def chord_points(self, tolerance):
+        curvature = _len(_sub(_add(self.start, self.end), _scale(self.control, 2.0)))
+        count = max(1, math.ceil(math.sqrt(curvature / (4.0 * tolerance))))
+        return [self.point(index / count) for index in range(count)]
 
 
 # ---------------------------------------------------------------------------
@@ -877,6 +923,9 @@ def _rotate_entity(ent, ang):
         return _rotate_arc(ent, ang)
     elif isinstance(ent, Line):
         return _rotate_line(ent, ang)
+    elif isinstance(ent, QuadraticBezier):
+        return QuadraticBezier(_rot(ent.start, ang), _rot(ent.control, ang),
+                               _rot(ent.end, ang), ent.name)
     else:
         raise TypeError('未知图元类型: {0}'.format(type(ent)))
 
@@ -1016,6 +1065,8 @@ def sample_chain(chain, tolerance=0.01):
                             ent.center[1] + ent.radius * math.sin(ang)))
         elif isinstance(ent, Line):
             pts.append(ent.start)
+        elif isinstance(ent, QuadraticBezier):
+            pts.extend(ent.chord_points(tolerance))
     return pts
 
 
@@ -1123,3 +1174,130 @@ def solve_groove_batch(params_list, max_workers=None):
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
         return list(executor.map(_worker, params_list))
+
+# ISO 13050:2022 H pulley: Table 9 pitch-line differential (a), Table 14
+# groups (last groove count, h_g, X, R_1, phi, r_t), and Table 16 N'.
+ISO_H_SOURCE = 'https://www.iso.org/standard/82453.html'
+_ISO_H = {
+    '3M': (3., .381, 10, (
+        (13, 1.190, .029, .991, 15., .181),
+        (25, 1.179, .112, .889, 9., .229),
+        (80, 1.219, .028, .927, 8., .191),
+        (200, 1.234, .074, .925, 4., .301))),
+    '5M': (5., .572, 12, (
+        (16, 1.989, .307, 1.265, 10., .432),
+        (25, 2.009, .320, 1.270, 6., .508),
+        (80, 2.052, .081, 1.438, 2., .488),
+        (200, 2.056, .028, 1.552, 5., .569))),
+    '8M': (8., .686, 22, (
+        (27, 3.295, 0., 2.675, 11.3, .874),
+        (89, 3.604, 0., 2.629, 7., 1.024),
+        (200, 3.630, 0., 2.639, 6.6, 1.008))),
+    '14M': (14., 1.397, 28, (
+        (32, 6.327, 0., 4.859, 7.1, 1.544),
+        (36, 6.328, 0., 4.834, 5.2, 1.613),
+        (57, 6.198, 0., 4.737, 9.3, 1.654),
+        (89, 6.198, 0., 4.669, 8.9, 1.902),
+        (153, 6.328, 0., 4.636, 6.9, 1.704),
+        (216, 6.327, 0., 4.597, 8.6, 1.770))),
+    '20M': (20., 2.159, 32, (
+        (45, 8.649, .544, 6.185, 15., 2.184),
+        (100, 8.661, .544, 6.185, 10., 2.540),
+        (220, 8.700, .544, 6.185, 18., 2.540))),
+}
+_ISO_H_CHORD = {
+    '8M': (.15, .15, .10, .08, .05, .03),
+    '14M': (.15, .13, .09, .09, .08, .08, .08, .05, .05, .05, .05, .03, .03),
+}
+
+
+ISO_H_LIMITS = {mid: (lo, groups[-1][0]) for mid, (_, _, lo, groups) in _ISO_H.items()}
+
+
+def _iso_h_arc(center, start, end, name):
+    first = _angle_of(_sub(start, center))
+    last = _angle_of(_sub(end, center))
+    sweep = math.remainder(last - first, 2 * math.pi)
+    radius = _len(_sub(start, center))
+    mid_angle = first + sweep / 2
+    mid = _add(center, (radius * math.cos(mid_angle), radius * math.sin(mid_angle)))
+    return Arc(center, radius, start, end, mid, first, last, sweep > 0, name)
+
+
+def solve_iso_h_groove(model, teeth):
+    """Build the H pulley center profile from ISO 13050:2022 Fig. 11."""
+    out = NominalResult(ok=False, source=ISO_H_SOURCE)
+    out.generation_method = 'iso_13050_h_nominal'
+    out.nominal_parameters = {}
+    try:
+        if model not in _ISO_H:
+            raise ValueError('该型号不属于 ISO 13050 H 型轮槽')
+        pitch, pld, lower, groups = _ISO_H[model]
+        number = float(teeth)
+        upper = groups[-1][0]
+        if isinstance(teeth, bool) or not number.is_integer() or not lower <= number <= upper:
+            raise ValueError('H{0} 齿数须为 {1}–{2} 的整数'.format(model, lower, upper))
+        z = int(number)
+        _, h, x, radius, phi, rt = next(group for group in groups if z <= group[0])
+        corrections = _ISO_H_CHORD.get(model, ())
+        c = corrections[z - 28] if 28 <= z < 28 + len(corrections) else 0.
+        step = 2 * math.pi / z
+        rp = pitch * z / (2 * math.pi)
+        ro = rp - pld + c / 2
+        rr = ro - h
+        if rr <= 0:
+            raise ValueError('槽底半径必须为正')
+
+        # Use the +Y radial centerline; right root circle center is at +X.
+        # Starting at the floor, the circle meets the planar flank at phi
+        # to the radial centerline. Shift the flank right by r_t, then
+        # intersect it with the fillet center locus of radius R_o-r_t.
+        angle = math.radians(phi)
+        tangent = (math.sin(angle), math.cos(angle))
+        normal = (tangent[1], -tangent[0])
+        center = (x, rr + radius)
+        root = (x, rr)
+        join = _add(center, _scale(normal, radius))
+        fillet_origin = _add(join, _scale(normal, rt))
+        normal_coord = sum(p*q for p, q in zip(fillet_origin, normal))
+        tangent_coord = sum(p*q for p, q in zip(fillet_origin, tangent))
+        locus = ro - rt
+        length = math.sqrt(locus*locus - normal_coord*normal_coord) - tangent_coord
+        if length <= 0:
+            raise ValueError('直齿侧无正长度')
+        flank_tip = _add(join, _scale(tangent, length))
+        fillet_center = _add(flank_tip, _scale(normal, rt))
+        mouth = _scale(fillet_center, ro / locus)
+        if math.atan2(mouth[0], mouth[1]) >= step / 2:
+            raise ValueError('相邻轮槽重叠')
+        tip_arc = _iso_h_arc(fillet_center, mouth, flank_tip, 'ISO H 槽口圆角')
+        flank = Line(flank_tip, join, 'ISO H 直齿侧')
+        root_arc = _iso_h_arc(center, join, root, 'ISO H 槽底圆弧')
+        mirror = lambda pt: (-pt[0], pt[1])
+        left_mouth = mirror(mouth)
+        right = [tip_arc, flank, root_arc]
+        one = right + ([Line(root, mirror(root), 'ISO H 槽底直线')] if x else [])
+        one += [_reverse_arc(_mirror_arc(root_arc)), Line(mirror(join), mirror(flank_tip), flank.name),
+                _reverse_arc(_mirror_arc(tip_arc))]
+        crest = _iso_h_arc((0., 0.), left_mouth, _rot(mouth, step), '齿顶外圆弧')
+        one.append(crest)
+        out.profile_chain = [_rotate_entity(e, i * step) for i in range(z) for e in one]
+        for i, current in enumerate(out.profile_chain):
+            out.profile_chain[(i + 1) % len(out.profile_chain)].start = current.end
+        out.pitch, out.teeth, out.pitch_angle = pitch, z, step
+        out.pitch_radius, out.outer_radius = rp, ro
+        out.groove_lowest, out.groove_depth = rr, h
+        out.groove_half_width, out.tip_width = mouth[0], ro * crest.sweep
+        out.tip_flank_right, out.tip_flank_left = mouth, left_mouth
+        out.r_bt, out.r_tip, out.tip_fillet = radius, rt, rt
+        out.theta_deg, out.od_drop = 2*phi, 2*pld-c
+        out.nominal_parameters = {'root_center_offset': x, 'root_arc_radius': radius,
+                                  'flank_angle_deg': phi, 'chordal_correction': c}
+        out.warnings = ['ISO 13050:2022 H 型名义轮槽（表 9、14、16，图 11）。'
+                        '未验证加工公差、轮宽及实物啮合。']
+        out.ok = True
+    except (ValueError, TypeError, OverflowError) as error:
+        out.message = str(error)
+    return out
+
+

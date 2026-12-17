@@ -10,6 +10,7 @@
     TimingPulleyGenerator.manifest 插件清单
     lib/tpg/profiles.py            齿形数据库（各系列标准数据）
     lib/tpg/geometry.py            几何求解引擎（纯 Python，可离线自检）
+    lib/tpg/nominal.py             梯形及 RPP 名义轮槽求解
     lib/tpg/sketch.py              Fusion 草图生成
     lib/tpg/ui.py                  命令对话框与参数界面
     tests/test_geometry.py         几何自检（不需要 Fusion）
@@ -33,9 +34,9 @@
 当前实现范围
 ------------
 
-GT 2GT / 3GT / 5GT：依原厂带齿尺寸与专利方法生成理论共轭轮槽，无加工间隙。
-HTD：历史名义尺寸模型，支持 2M / 3M / 5M / 8M / 14M / 20M 与自定义节距，
-不声明整套 ISO 齿廓符合性。RPP / T / AT / MXL 待实现。
+GT 1.5GT / 2GT / 3GT / 5GT：依原厂带齿尺寸与专利方法生成理论共轭轮槽，无加工间隙。
+HTD：H3M–H20M 默认按 ISO 13050 分档；2M、自定义节距和旧版仍可调。
+T、AT、英制梯形、RPP 采用各自的名义轮槽模型。
 """
 
 import importlib
@@ -49,7 +50,7 @@ import adsk.fusion
 
 # 本插件的版本号。**每次修改代码后必须递增**，用于确认 Fusion 加载的确实是
 # 新版本（启动时会打印到文本命令窗口）。
-__version__ = '0.8.0'
+__version__ = '1.0.0'
 
 # ---------------------------------------------------------------------------
 # 热重载：每次启动都从磁盘重新加载本插件的全部模块
@@ -175,7 +176,7 @@ def _rerun_self():
 
 CMD_ID = 'TimingPulleyGenerator_Create'
 CMD_NAME = '同步带轮'
-CMD_TOOLTIP = '生成同步带轮草图：GT 2/3/5 mm 理论共轭；HTD 名义尺寸参考'
+CMD_TOOLTIP = '生成同步带轮草图：HTD、GT、T、AT、英制梯形和 RPP'
 
 PANEL_IDS = ['SolidCreatePanel', 'SketchCreatePanel']
 WORKSPACE_ID = 'FusionSolidEnvironment'

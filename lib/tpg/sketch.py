@@ -133,10 +133,21 @@ def _add_line(sketch, line, cx=0.0, cy=0.0):
         _pt(line.end[0] + cx, line.end[1] + cy))
 
 
+def _add_cubic_spline(splines, control, knots, cx, cy):
+    nurbs = adsk.core.NurbsCurve3D.createNonRational(
+        [_pt(x + cx, y + cy) for x, y in control], 3, knots, False)
+    if nurbs is None:
+        raise RuntimeError('Fusion 未能创建连续曲线的 NURBS 定义')
+    curve = splines.addByNurbsCurve(nurbs)
+    if curve is None:
+        raise RuntimeError('Fusion 未能创建固定样条')
+    return curve
+
+
 def draw_profile(sketch, result, cx=0.0, cy=0.0, created=None):
     """绘制轮齿完整廓形，返回图元数量。
 
-    使用 geometry.closed_chain() 获取已求解的 HTD 或 GT 曲线链。
+    使用 geometry.closed_chain() 获取已求解的曲线链。
     """
     chain = G.closed_chain(result)
     n = 0
@@ -145,6 +156,10 @@ def draw_profile(sketch, result, cx=0.0, cy=0.0, created=None):
             curve = _add_arc(sketch, ent, cx=cx, cy=cy)
         elif isinstance(ent, G.Line):
             curve = _add_line(sketch, ent, cx=cx, cy=cy)
+        elif isinstance(ent, G.QuadraticBezier):
+            knots = [0.0] * 4 + [1.0] * 4
+            curve = _add_cubic_spline(sketch.sketchCurves.sketchFixedSplines,
+                                      ent.cubic_controls(), knots, cx, cy)
         else:
             raise TypeError('不支持的轮廓图元：{0}'.format(type(ent).__name__))
         if created is not None:
@@ -159,7 +174,6 @@ def draw_gt_compact(sketch, result, cx=0.0, cy=0.0, created=None):
     Keep genuine branch boundaries and the root vertex, not sampling corners.
     """
     splines = sketch.sketchCurves.sketchFixedSplines
-    nurbs_type = adsk.core.NurbsCurve3D
     curves = GT.prepare_smooth_profile(result)
     halves = [(curve.control, curve.knots) for curve in curves]
     halves.extend(([(-x, y) for x, y in reversed(curve.control)],
@@ -171,13 +185,7 @@ def draw_gt_compact(sketch, result, cx=0.0, cy=0.0, created=None):
         angle = index * result.pitch_angle
         for control, knots in halves:
             points = [G._rot(point, angle) for point in control]
-            nurbs = nurbs_type.createNonRational(
-                [_pt(x + cx, y + cy) for x, y in points], 3, knots, False)
-            if nurbs is None:
-                raise RuntimeError('Fusion 未能创建连续曲线的 NURBS 定义')
-            curve = splines.addByNurbsCurve(nurbs)
-            if curve is None:
-                raise RuntimeError('Fusion 未能创建固定样条')
+            curve = _add_cubic_spline(splines, points, knots, cx, cy)
             if created is not None:
                 created.append(curve)
             n += 1
@@ -233,7 +241,7 @@ def draw_profile_sampled(sketch, result, tolerance=0.01, cx=0.0, cy=0.0,
                          created=None):
     """退化方案：把廓形离散成折线绘制。
 
-    仅在精确圆弧绘制失败时使用（例如极端参数下圆弧无法闭合）。
+    在精确轮廓写入失败且启用折线近似时使用。
     """
     chain = G.closed_chain(result)
     pts = G.sample_chain(chain, tolerance=tolerance)
@@ -382,7 +390,7 @@ def build(component, result, opts):
         draw_root_circle    是否绘制齿根圆
         draw_outer_circle   是否绘制外圆
         labels              是否绘制标注文字
-        sampled_fallback    精确圆弧失败时是否退回折线
+        sampled_fallback    精确轮廓失败时是否退回折线
 
     返回 dict：{ 'sketch': Sketch, 'arc_count': int, 'profile_count': int,
                 'messages': [str], 'ok': bool, 'center': (float, float) }
@@ -462,7 +470,7 @@ def build(component, result, opts):
                     raise
                 # Remove the incomplete exact chain before drawing fallback.
                 _remove_created(created)
-                messages.append('精确圆弧绘制失败：{0}'.format(err))
+                messages.append('精确轮廓写入失败：{0}'.format(err))
                 arc_count = draw_profile_sampled(
                     sketch, result, cx=cx, cy=cy, created=created,
                     tolerance=getattr(result, 'approximation_tolerance', 0.01))

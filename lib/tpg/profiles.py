@@ -2,7 +2,7 @@
 """系列、型号与节距索引。
 
 各节距有独立尺寸，不能把不同齿形按节距相似缩放。实际求解数据由
-geometry.py（历史 HTD 名义尺寸模型）与 gt.py（原厂带齿的理论共轭）维护。
+geometry.py（HTD）、gt.py（理论共轭）和 nominal.py（其余名义轮槽）维护。
 本表的齿数范围是软件输入范围，不代表载荷或寿命设计结论。
 """
 
@@ -12,53 +12,53 @@ geometry.py（历史 HTD 名义尺寸模型）与 gt.py（原厂带齿的理论�
 
 # groove_model 决定用哪个几何求解器
 GROOVE_HTD = 'htd'            # 历史 HTD 尺寸约束模型
-GROOVE_TRAPEZOIDAL = 'trap'   # 梯形槽（待实现）
-GROOVE_CURVILINEAR = 'curve'  # 曲线槽（待实现）
+GROOVE_TRAPEZOIDAL = 'trap'
+GROOVE_GT = 'gt'
+GROOVE_RPP = 'rpp'
 
 FAMILIES = {
     # ---- 已实现 ----------------------------------------------------------
     'HTD': {
-        'name': 'HTD（名义尺寸参考模型）',
-        'standard': '名义尺寸参考；未作完整标准齿廓校核',
+        'name': 'HTD（ISO H 名义轮槽 / 旧版可调）',
+        'standard': 'ISO 13050 H 型名义轮槽；2M、自定义节距及旧版可调模型除外',
         'groove_model': GROOVE_HTD,
         'implemented': True,
         'models': ['2M', '3M', '5M', '8M', '14M', '20M'],
     },
 
-    # ---- 已声明、几何求解器待实现 ----------------------------------------
     'GT': {
-        'name': 'GT（2 / 3 / 5 mm 理论共轭轮槽）',
+        'name': 'GT（1.5 / 2 / 3 / 5 mm 理论共轭轮槽）',
         'standard': 'Gates Unitta 带齿尺寸 + US4515577 共轭方法；无加工间隙',
-        'groove_model': GROOVE_CURVILINEAR,
+        'groove_model': GROOVE_GT,
         'implemented': True,
-        'models': ['2GT', '3GT', '5GT'],
+        'models': ['2GT', '3GT', '5GT', '1.5GT'],
     },
     'RPP': {
-        'name': 'RPP（圆弧齿，Bando/Carlisle 体系）',
-        'standard': 'RPP Plus / RPP Silver',
-        'groove_model': GROOVE_CURVILINEAR,
-        'implemented': False,
+        'name': 'RPP（ISO R 参考重建，肩点按相切求解）',
+        'standard': 'ISO 13050:2022 R 型槽尺寸参考',
+        'groove_model': GROOVE_RPP,
+        'implemented': True,
         'models': ['RPP3M', 'RPP5M', 'RPP8M', 'RPP14M'],
     },
     'T': {
-        'name': 'T 形（梯形齿，公制节距）',
-        'standard': 'ISO 5296 / DIN 7721',
+        'name': 'T 形（TransDrive N 型，单侧 25°）',
+        'standard': 'TransDrive N 型名义轮槽',
         'groove_model': GROOVE_TRAPEZOIDAL,
-        'implemented': False,
+        'implemented': True,
         'models': ['T2.5', 'T5', 'T10', 'T20'],
     },
     'AT': {
-        'name': 'AT 形（梯形齿，公制节距，大齿高）',
-        'standard': 'ISO 5296 / DIN 7721',
+        'name': 'AT 形（目录尺寸，公制节距）',
+        'standard': '公制 AT 名义轮槽尺寸参考',
         'groove_model': GROOVE_TRAPEZOIDAL,
-        'implemented': False,
+        'implemented': True,
         'models': ['AT5', 'AT10', 'AT20'],
     },
     'MXL': {
         'name': '英制梯形齿（MXL / XL / L / H / XH / XXH）',
-        'standard': 'ISO 5296 / ANSI',
+        'standard': 'ISO 5294:2012 表 2 直齿侧名义尺寸参考',
         'groove_model': GROOVE_TRAPEZOIDAL,
-        'implemented': False,
+        'implemented': True,
         'models': ['MXL', 'XL', 'L', 'H', 'XH', 'XXH'],
     },
 }
@@ -71,7 +71,7 @@ PITCH_TABLE_MM = {
     # HTD
     '2M': 2.0, '3M': 3.0, '5M': 5.0, '8M': 8.0, '14M': 14.0, '20M': 20.0,
     # GT 系
-    '2GT': 2.0, '3GT': 3.0, '5GT': 5.0,
+    '1.5GT': 1.5, '2GT': 2.0, '3GT': 3.0, '5GT': 5.0,
     '2MGT': 2.0, '3MGT': 3.0, '5MGT': 5.0, '8MGT': 8.0, '14MGT': 14.0,
     '2MR': 2.0, '3MR': 3.0, '5MR': 5.0, '8MR': 8.0, '14MR': 14.0,
     'GT2-2M': 2.0, 'GT2-3M': 3.0, 'GT2-5M': 5.0,
@@ -136,16 +136,22 @@ HTD_MODELS = {
     },
 }
 
+# 新增型号的软件齿数下限，结合来源表及轮廓可行性确定。
+_MIN_TEETH = {
+    '1.5GT': 20, '3GT': 14, '5GT': 18,
+    'RPP3M': 10, 'RPP5M': 16, 'RPP8M': 22, 'RPP14M': 28,
+    'T2.5': 13, 'T5': 10, 'T10': 12, 'T20': 15,
+    'AT5': 15, 'AT10': 15, 'AT20': 18,
+    'MXL': 10, 'XL': 10, 'L': 10, 'H': 14, 'XH': 18, 'XXH': 18,
+}
+
 # 系列 -> 型号表
 MODEL_TABLE = {
     'HTD': HTD_MODELS,
-    # 其余系列型号已声明但无数据，由 UI 置灰
-    'GT': {mid: {'pitch_mm': pitch, 'z_min': 12, 'z_max': 400}
-           for mid, pitch in (('2GT', 2.0), ('3GT', 3.0), ('5GT', 5.0))},
-    'RPP': {},
-    'T': {},
-    'AT': {},
-    'MXL': {},
+    **{fid: {mid: {'pitch_mm': PITCH_TABLE_MM[mid], 'z_min': _MIN_TEETH.get(mid, 12),
+                  'z_max': 400}
+             for mid in family['models']}
+       for fid, family in FAMILIES.items() if fid != 'HTD' and family['implemented']},
 }
 
 # ---------------------------------------------------------------------------

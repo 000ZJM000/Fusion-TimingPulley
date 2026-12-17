@@ -91,13 +91,23 @@ class GTGeometryTests(unittest.TestCase):
         copy['h'] = 99
         self.assertEqual(gt.SPECS['2GT']['h'], .75)
 
+        # Gates Unitta p. 42 and the 20-tooth entry in its pulley table.
+        fine = gt.solve_groove('1.5GT', 20)
+        self.assertTrue(fine.ok, fine.message)
+        self.assertAlmostEqual(fine.outer_diameter, 9.09, places=2)
+        self.assertAlmostEqual(fine.groove_depth, 0.56)
+
     def test_source_circles_are_tangent_and_land_is_between_teeth(self):
         for model in gt.SPECS:
             spec = gt.get_spec(model)
             root, flank, tip = gt._belt_arcs(spec)
-            self.assertAlmostEqual(root[0][0], (spec['pitch'] - spec['b']) / 2.0)
+            if model == '1.5GT':
+                self.assertAlmostEqual(flank[0][0], -0.31)
+                self.assertEqual((root[1], flank[1], tip[1]), (0.12, 0.76, 0.42))
+            else:
+                self.assertAlmostEqual(root[0][0], (spec['pitch'] - spec['b']) / 2.0)
+                self.assertLess(flank[0][1], 0.0)
             self.assertLess(flank[0][0], 0.0)
-            self.assertLess(flank[0][1], 0.0)
             for before, after in ((root, flank), (flank, tip)):
                 point1 = (before[0][0] + before[1] * math.cos(before[3]),
                           before[0][1] + before[1] * math.sin(before[3]))
@@ -154,7 +164,7 @@ class GTGeometryTests(unittest.TestCase):
     def test_swept_tooth_does_not_penetrate_generated_material(self):
         # This checks arbitrary belt positions, not the envelope equation: points
         # swept by the belt must stay outside the retained pulley material.
-        for model, count in (('2GT', 12), ('2GT', 40), ('3GT', 16),
+        for model, count in (('1.5GT', 20), ('2GT', 12), ('2GT', 40), ('3GT', 16),
                              ('3GT', 40), ('5GT', 20), ('5GT', 40)):
             result = gt.solve_groove(model, count)
             self.assertTrue(result.ok, result.message)
@@ -186,7 +196,8 @@ class GTGeometryTests(unittest.TestCase):
             for count in (12, 16, 20, 40, 100, 400):
                 result = gt.solve_groove(model, count)
                 if not result.ok:
-                    self.assertIn((model, count), (('3GT', 12), ('5GT', 12), ('5GT', 16)))
+                    self.assertIn((model, count), (('1.5GT', 12), ('1.5GT', 16),
+                                                   ('3GT', 12), ('5GT', 12), ('5GT', 16)))
                     self.assertIn('欠切', result.message)
                     continue
                 chain = G.closed_chain(result)

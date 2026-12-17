@@ -24,6 +24,7 @@ import adsk.fusion
 from . import geometry as G
 from . import profiles as P
 from . import gt as GT
+from . import nominal as N
 
 # 输入 id
 ID_PROFILE = 'profile_family'
@@ -32,6 +33,7 @@ ID_TEETH = 'teeth'
 ID_TEETH_LIST = 'teeth_list'
 ID_PITCH = 'pitch'
 ID_PITCH_AUTO = 'pitch_auto'
+ID_ISO_H = 'iso_h'
 ID_TARGET_PLANE = 'target_plane'
 ID_CENTER_POINT = 'center_point'
 ID_RBT = 'r_bt_ratio'
@@ -222,10 +224,17 @@ class Dialog(object):
         self.el[ID_GT_HINT] = inp.addTextBoxCommandInput(
             ID_GT_HINT, '', '点数包含两端和槽底，取奇数。连续曲线模式不会保留采样折角；'
             '点数越多，对理论轮廓的逼近越精细。', 2, True)
-        inp.addTextBoxCommandInput(
+        self.el[ID_ISO_H] = inp.addBoolValueInput(
+            ID_ISO_H, 'ISO 13050 H 型名义轮槽（取消后使用旧版可调模型）', True, '', True)
+        self._htd_hints = []
+
+        def htd_hint(hint_id, label, text, lines):
+            self._htd_hints.append(inp.addTextBoxCommandInput(hint_id, label, text, lines, True))
+
+        htd_hint(
             _sid('hint'), '齿槽几何',
-            'HTD 参数可以覆盖；修改后的齿形属于自定义几何。'
-            '尺寸参考不等于整套标准符合性或啮合认证。', 3, True)
+            '当前为旧版可调模型，2M 和自定义节距不属于 ISO 13050 H 型。'
+            '尺寸参考不等于整套标准符合性或啮合认证。', 3)
 
         mid = self.current_model()
         p = P.pitch_mm(mid) if mid else 3.0
@@ -234,42 +243,36 @@ class Dialog(object):
         self.el[ID_RBT] = inp.addValueInput(
             ID_RBT, '槽底圆弧半径系数 r_b/p', '',
             adsk.core.ValueInput.createByReal(spec['rb'] / p))
-        inp.addTextBoxCommandInput(
-            _sid('h'), '', '按各节距的独立尺寸表取值；非标节距按 5M 缩放，仅作自定义几何。', 2, True)
+        htd_hint(_sid('h'), '', '按各节距的独立尺寸表取值；非标节距按 5M 缩放，仅作自定义几何。', 2)
 
         self.el[ID_THETA] = inp.addValueInput(
             ID_THETA, '齿槽齿形角 2β（参考值）', 'deg',
             adsk.core.ValueInput.createByString('{0:g} deg'.format(spec.get('beta', 7.0) * 2.0)))
-        inp.addTextBoxCommandInput(
-            _sid('h'), '', '保持默认时按槽宽约束求解；手动角度按输入值执行，无解时拒绝生成。', 2, True)
+        htd_hint(_sid('h'), '', '保持默认时按槽宽约束求解；手动角度按输入值执行，无解时拒绝生成。', 2)
 
         self.el[ID_CLEAR] = inp.addValueInput(
             ID_CLEAR, '单边间隙系数 c/p', '',
             adsk.core.ValueInput.createByReal(G.HTD['clearance']))
-        inp.addTextBoxCommandInput(
-            _sid('h'), '',
-            '标准 0.00。按需调整额外单边加工/配合余量。', 1, True)
+        htd_hint(_sid('h'), '', '默认 0.00。按需调整额外单边加工/配合余量。', 1)
 
         self.el[ID_ODDROP] = inp.addValueInput(
             ID_ODDROP, '外径收缩系数 2δ/p', '',
             adsk.core.ValueInput.createByReal(spec['u'] * 2.0 / p))
-        inp.addTextBoxCommandInput(
+        htd_hint(
             _sid('h'), '',
-            '外圆直径 = 节圆直径 − 2δ。标准两倍节顶距（2δ）：2M 0.508, 3M 0.762(或常用0.760), 5M 1.144, 8M 1.372mm。', 2, True)
+            '旧版模型：外圆直径 = 节圆直径 − 2δ。2M 0.508、3M 0.762、5M 1.144、8M 1.372 mm。', 2)
 
         self.el[ID_DEPTH] = inp.addValueInput(
             ID_DEPTH, '槽深系数 h/p', '',
             adsk.core.ValueInput.createByReal(0.0))
-        inp.addTextBoxCommandInput(
-            _sid('h'), '',
-            '0 表示采用尺寸表中的槽深。', 1, True)
+        htd_hint(_sid('h'), '', '0 表示采用尺寸表中的槽深。', 1)
 
         self.el[ID_TIP_FILLET] = inp.addValueInput(
             ID_TIP_FILLET, '齿顶倒角半径 r_t', 'mm',
             adsk.core.ValueInput.createByString('{0:.2f} mm'.format(spec.get('rt', 0.10 * p))))
-        inp.addTextBoxCommandInput(
-            _sid('h'), '',
-            '以当前尺寸表为初值；无解时不会自动缩小输入的圆角。', 2, True)
+        htd_hint(_sid('h'), '', '以当前尺寸表为初值；无解时不会自动缩小输入的圆角。', 2)
+        self._nominal_hint = inp.addTextBoxCommandInput(
+            _sid('hint'), '齿槽几何', '节距和轮槽参数由型号确定。结果页显示齿形依据及名义尺寸。', 2, True)
 
     # -- 输出选项 -------------------------------------------------------
 
@@ -287,7 +290,7 @@ class Dialog(object):
         self.el[ID_OUTER_CIRCLE] = inp.addBoolValueInput(
             ID_OUTER_CIRCLE, '绘制外圆（构造线）', True, '', False)
         self.el[ID_MOUTH_LINE] = inp.addBoolValueInput(
-            ID_MOUTH_LINE, '绘制齿槽标称宽构造线（用于测量 1.90mm 等）', True, '', True)
+            ID_MOUTH_LINE, '绘制槽口宽构造线', True, '', True)
         self.el[ID_CENTER_LINE] = inp.addBoolValueInput(
             ID_CENTER_LINE, '绘制齿槽对称中心线（构造线）', True, '', True)
         self.el[ID_LABELS] = inp.addBoolValueInput(
@@ -295,7 +298,7 @@ class Dialog(object):
 
         inp.addSeparatorCommandInput(_sid('sep'))
         self.el[ID_FALLBACK] = inp.addBoolValueInput(
-            ID_FALLBACK, '精确圆弧失败时改用折线近似', True, '', True)
+            ID_FALLBACK, '精确轮廓写入失败时允许折线近似', True, '', False)
         self.el[ID_COMPACT_GT] = inp.addBoolValueInput(
             ID_COMPACT_GT, 'GT 连续光滑曲线（推荐）', True, '', True)
         inp.addTextBoxCommandInput(
@@ -367,17 +370,9 @@ class Dialog(object):
         if mid:
             pitch_mm = P.pitch_mm(mid)
 
-        pitch_auto = self.el[ID_PITCH_AUTO].value
+        pitch_auto = fid != 'HTD' or self.el[ID_PITCH_AUTO].value
         if not pitch_auto:
             pitch_mm = self.el[ID_PITCH].value * 10.0      # cm -> mm
-
-        # Fusion 角度输入的数据库单位始终是 rad，不能按数值大小猜单位。
-        raw_theta = self.el[ID_THETA].value
-        if isinstance(raw_theta, str):
-            s = raw_theta.lower().replace('deg', '').replace('度', '').strip()
-            theta_deg = float(s)
-        else:
-            theta_deg = math.degrees(float(raw_theta))
 
         # 放置平面与圆心点实体读取
         def _get_selection_entity(inp):
@@ -391,25 +386,13 @@ class Dialog(object):
         target_plane = _get_selection_entity(self.el.get(ID_TARGET_PLANE))
         center_point = _get_selection_entity(self.el.get(ID_CENTER_POINT))
 
-        tip_fillet_val = self.el[ID_TIP_FILLET].value
-        if isinstance(tip_fillet_val, (int, float)):
-            tip_fillet_mm = float(tip_fillet_val) * 10.0   # cm -> mm
-        else:
-            tip_fillet_mm = 0.25
-
-        return {
+        params = {
             'family': fid,
             'model': mid,
             'pitch': pitch_mm,
             'teeth': int(self.el[ID_TEETH].value),
             'target_plane': target_plane,
             'center_point': center_point,
-            'r_bt_ratio': self.el[ID_RBT].value,
-            'theta_deg': theta_deg,
-            'clearance_ratio': self.el[ID_CLEAR].value,
-            'od_drop_ratio': self.el[ID_ODDROP].value,
-            'depth_ratio': self.el[ID_DEPTH].value,
-            'tip_fillet': tip_fillet_mm,
             'sketch_name': self.el[ID_SKETCH_NAME].value,
             'replace': self.el[ID_REPLACE].value,
             'draw_pitch_circle': self.el[ID_PITCH_CIRCLE].value,
@@ -419,13 +402,27 @@ class Dialog(object):
             'draw_center_line': self.el[ID_CENTER_LINE].value if ID_CENTER_LINE in self.el else False,
             'labels': self.el[ID_LABELS].value,
             'sampled_fallback': self.el[ID_FALLBACK].value,
-            'gt_sampling_mode': ('point_count' if
-                                self.el[ID_GT_SAMPLING].listItems.item(1).isSelected
-                                else 'tolerance'),
-            'gt_samples_per_tooth': int(self.el[ID_GT_SAMPLES].value),
-            'gt_tolerance': self.el[ID_GT_TOLERANCE].value * 10.0,
-            'compact_gt': self.el[ID_COMPACT_GT].value,
         }
+        if fid == 'HTD' and pitch_auto and mid in G.ISO_H_LIMITS and self.el[ID_ISO_H].value:
+            params['iso_h'] = True
+        elif fid == 'HTD':
+            # In Fusion numeric angles are always database radians.
+            raw_theta = self.el[ID_THETA].value
+            theta = (float(raw_theta.lower().replace('deg', '').replace('度', '').strip())
+                     if isinstance(raw_theta, str) else math.degrees(float(raw_theta)))
+            radius = self.el[ID_TIP_FILLET].value
+            params.update(r_bt_ratio=self.el[ID_RBT].value, theta_deg=theta,
+                          clearance_ratio=self.el[ID_CLEAR].value,
+                          od_drop_ratio=self.el[ID_ODDROP].value,
+                          depth_ratio=self.el[ID_DEPTH].value,
+                          tip_fillet=float(radius) * 10.0 if isinstance(radius, (int, float)) else 0.25)
+        elif fid == 'GT':
+            fixed_count = self.el[ID_GT_SAMPLING].listItems.item(1).isSelected
+            params.update(gt_sampling_mode='point_count' if fixed_count else 'tolerance',
+                          gt_samples_per_tooth=int(self.el[ID_GT_SAMPLES].value),
+                          gt_tolerance=self.el[ID_GT_TOLERANCE].value * 10.0,
+                          compact_gt=self.el[ID_COMPACT_GT].value)
+        return params
 
     # ------------------------------------------------------------------
     # 求解
@@ -439,13 +436,22 @@ class Dialog(object):
         if not pitch or pitch <= 0:
             return None, '节距无效（必须大于 0）'
         fid = p['family']
-        if not P.is_implemented(fid):
-            return None, ('齿形系列「{0}」的几何求解器尚未实现。\n'
-                          '当前支持 HTD 名义尺寸模型和小节距 GT 理论共轭轮槽。'
-                          .format((P.family(fid) or {}).get('name', fid)))
-        if fid == 'GT':
-            if pitch != P.pitch_mm(p['model']):
-                return None, 'GT 理论共轭只接受型号对应的原厂节距，不能按比例缩放'
+        family = P.family(fid)
+        if not family or not family['implemented']:
+            return None, '齿形系列「{0}」的几何求解器尚未实现。'.format(fid)
+        model_type = family['groove_model']
+        iso_h = model_type == P.GROOVE_HTD and p.get('iso_h', False)
+        if (iso_h or model_type != P.GROOVE_HTD) and pitch != P.pitch_mm(p['model']):
+            return None, '节距须与所选型号的固定值一致，不能按比例缩放'
+        model = P.model(fid, p['model'])
+        if not model:
+            return None, '型号和齿形系列不匹配'
+        zmin, zmax = (G.ISO_H_LIMITS[p['model']] if iso_h and p['model'] in G.ISO_H_LIMITS
+                      else (model['z_min'], model['z_max']))
+        if not zmin <= p['teeth'] <= zmax:
+            return None, '{0} 当前模式的齿数范围为 {1}–{2}，请调整齿数。'.format(
+                p['model'], zmin, zmax)
+        if model_type == P.GROOVE_GT:
             fixed_count = p.get('gt_sampling_mode') == 'point_count'
             key = (p['model'], p['teeth'],
                    0.001 if fixed_count else p.get('gt_tolerance', 0.001),
@@ -463,6 +469,15 @@ class Dialog(object):
                     return None, '连续曲线计算失败：{0}'.format(error)
             res.target_plane, res.center_point = p.get('target_plane'), p.get('center_point')
             return res, ''
+        if iso_h or model_type in (P.GROOVE_TRAPEZOIDAL, P.GROOVE_RPP):
+            res = (G.solve_iso_h_groove(p['model'], p['teeth']) if iso_h
+                   else N.solve_groove(fid, p['model'], p['teeth']))
+            if not res.ok:
+                return None, res.message
+            res.target_plane, res.center_point = p.get('target_plane'), p.get('center_point')
+            return res, ''
+        if model_type != P.GROOVE_HTD:
+            return None, '未知的轮槽求解方式'
         try:
             spec = G.get_htd_spec(pitch)
             r_bt_ratio = p['r_bt_ratio']
@@ -492,6 +507,7 @@ class Dialog(object):
         if not res.ok:
             return None, res.message
         if res is not None:
+            res.warnings.insert(0, '旧版可调模型；不是 ISO 13050 H 型轮槽。')
             res.target_plane = p.get('target_plane')
             res.center_point = p.get('center_point')
         return res, ''
@@ -520,6 +536,7 @@ class Dialog(object):
         self.el[ID_MODEL].isEnabled = implemented and bool(P.model_ids(fid))
 
         gt_mode = fid == 'GT'
+        htd_mode = fid == 'HTD'
         fixed_count = self.el[ID_GT_SAMPLING].listItems.item(1).isSelected
         for input_id in (ID_GT_SAMPLING, ID_GT_SAMPLES, ID_GT_TOLERANCE, ID_GT_HINT):
             self.el[input_id].isVisible = gt_mode
@@ -527,26 +544,43 @@ class Dialog(object):
         self.el[ID_GT_SAMPLES].isEnabled = gt_mode and fixed_count
         self.el[ID_GT_TOLERANCE].isEnabled = gt_mode and not fixed_count
         self.el[ID_COMPACT_GT].isEnabled = gt_mode
+        self.el[ID_COMPACT_GT].isVisible = gt_mode
         self.el[ID_FALLBACK].isEnabled = not (gt_mode and self.el[ID_COMPACT_GT].value)
-        self.el[ID_PITCH_AUTO].isEnabled = not gt_mode
-        if gt_mode:
+        self.el[ID_PITCH_AUTO].isEnabled = htd_mode
+        if not htd_mode:
             self.el[ID_PITCH_AUTO].value = True
-        for input_id in (ID_RBT, ID_THETA, ID_CLEAR, ID_ODDROP, ID_DEPTH, ID_TIP_FILLET):
-            self.el[input_id].isEnabled = implemented and not gt_mode
         pitch_auto = self.el[ID_PITCH_AUTO].value
+        mid = self.current_model()
+        has_iso_h = htd_mode and pitch_auto and mid in G.ISO_H_LIMITS
+        self.el[ID_ISO_H].isVisible = has_iso_h
+        self.el[ID_ISO_H].isEnabled = has_iso_h
+        iso_h = has_iso_h and self.el[ID_ISO_H].value
+        adjustable = htd_mode and not iso_h
+        for input_id in (ID_RBT, ID_THETA, ID_CLEAR, ID_ODDROP, ID_DEPTH, ID_TIP_FILLET):
+            self.el[input_id].isEnabled = adjustable
+            self.el[input_id].isVisible = adjustable
+        for hint in self._htd_hints:
+            hint.isVisible = adjustable
+        self._nominal_hint.isVisible = implemented and not (adjustable or gt_mode)
+        self._nominal_hint.text = ('ISO 13050 H 型：按齿数分档。H{0}：{1}–{2} 齿。'.format(
+            mid, *G.ISO_H_LIMITS[mid]) if iso_h else '轮槽参数由型号确定，结果页显示尺寸和资料依据。')
         self.el[ID_PITCH].isEnabled = not pitch_auto
         if pitch_auto:
             mid = self.current_model()
             p = P.pitch_mm(mid) if mid else None
             if p:
-                _set_value_input(self.el[ID_PITCH], '{0:.2f} mm'.format(p), p / 10.0)
+                _set_value_input(self.el[ID_PITCH], '{0:.8g} mm'.format(p), p / 10.0)
 
         # 齿数范围按型号
         mid = self.current_model()
         m = P.model(fid, mid) if mid else None
-        if m:
-            zmin = m.get('z_min', 6)
-            zmax = m.get('z_max', 400)
+        mode_key = (fid, mid, bool(iso_h))
+        if m and mode_key != getattr(self, '_last_mode_key', None):
+            # Initialize only when switching model. Never change a typed
+            # tooth count silently during a live edit or validation.
+            self._last_mode_key = mode_key
+            zmin, zmax = (G.ISO_H_LIMITS[mid] if iso_h else
+                          (m.get('z_min', 6), m.get('z_max', 400)))
             try:
                 cur = int(self.el[ID_TEETH].value)
             except Exception:
@@ -556,7 +590,7 @@ class Dialog(object):
             elif cur > zmax:
                 self.el[ID_TEETH].value = zmax
 
-        # 型号切换联动：自动刷新为当前型号的国标标准推荐值
+        # 更新旧版可调模式初值；ISO H 模式不读取这些字段。
         if (fid, mid, self.el[ID_PITCH].value) != getattr(self, '_last_spec_key', None):
             p = P.pitch_mm(mid) if pitch_auto and mid else self.el[ID_PITCH].value * 10.0
             if not p:
@@ -564,7 +598,7 @@ class Dialog(object):
                     p = self.el[ID_PITCH].value * 10.0
                 except Exception:
                     p = 3.0
-            if p and p > 0 and not gt_mode:
+            if p and p > 0 and htd_mode:
                 spec = G.get_htd_spec(p)
                 _set_value_input(self.el[ID_TIP_FILLET], '{0:.12g} mm'.format(spec['rt']), spec['rt'] / 10.0)
                 _set_value_input(self.el[ID_RBT], '{0:.12g}'.format(spec['rb'] / p), spec['rb'] / p)
@@ -596,6 +630,14 @@ class Dialog(object):
                     res.smooth_samples_per_tooth if smooth else res.samples_per_tooth,
                     res.smooth_error_bound if smooth else res.approximation_tolerance,
                     (2 * len(res.smooth_curves) + 1) * res.teeth if smooth else len(G.closed_chain(res))))
+            self.el[ID_WARN].text = '\n'.join(res.warnings)
+            return
+
+        if isinstance(res, N.NominalResult):
+            rows = _nominal_rows(res, self.read())
+            self.el[ID_SUMMARY].text = '\n'.join('{0} = {1} {2}'.format(*row)
+                                                  for row in rows[:-3])
+            self.el[ID_STATS].text = '轮廓段数 = {0}'.format(len(res.profile_chain))
             self.el[ID_WARN].text = '\n'.join(res.warnings)
             return
 
@@ -658,7 +700,7 @@ class Dialog(object):
         if teeth > 1000:
             return False, '齿数过大（已超过 1000 齿）'
 
-        if p['family'] == 'GT':
+        if p['family'] != 'HTD' or p.get('iso_h'):
             res, err = self.solve(p)
             return res is not None, err
 
@@ -699,9 +741,9 @@ class Dialog(object):
 
 def summary_text(result, opts, messages):
     """生成可粘贴的生成摘要（也用作设计属性）。"""
-    if getattr(result, 'profile_chain', None) is not None:
+    if isinstance(result, (GT.GTResult, N.NominalResult)):
         lines = ['同步带轮生成器 — 生成摘要']
-        lines.extend('{0}: {1} {2}'.format(*row) for row in _gt_rows(result, opts))
+        lines.extend('{0}: {1} {2}'.format(*row) for row in param_rows(result, opts))
         lines.append('参数清单')
         lines.extend('  {0} = {1}'.format(k, opts[k]) for k in sorted(opts))
         lines.extend(str(m) for m in messages)
@@ -751,8 +793,10 @@ def summary_text(result, opts, messages):
 
 def param_rows(result, opts):
     """返回参数表（供 CSV/表格导出）。"""
-    if getattr(result, 'profile_chain', None) is not None:
+    if isinstance(result, GT.GTResult):
         return _gt_rows(result, opts)
+    if isinstance(result, N.NominalResult):
+        return _nominal_rows(result, opts)
     fit = G.belt_fit(result)
     rows = [
         ('齿形系列', opts.get('family', ''), ''),
@@ -780,8 +824,48 @@ def param_rows(result, opts):
         ('齿顶倒角半径', '{0:.6f}'.format(result.r_tip), 'mm'),
         ('外径收缩系数', '{0:.6f}'.format(result.od_drop / result.pitch), ''),
         ('齿顶圆弧系数', '{0:.6f}'.format(result.r_bt_ratio), ''),
-        ('校核范围', '仅名义尺寸比较，未作完整啮合校核', ''),
+        ('校核范围', '旧版可调模型，非 ISO H 轮槽，未作完整啮合校核', ''),
     ]
+    return rows
+
+
+def _nominal_rows(result, opts):
+    rows = [
+        ('齿形系列', opts.get('family', ''), ''),
+        ('型号', opts.get('model', ''), ''),
+        ('节距', '{0:.6f}'.format(result.pitch), 'mm'),
+        ('齿数', str(result.teeth), ''),
+        ('节圆直径', '{0:.6f}'.format(result.pitch_diameter), 'mm'),
+        ('外圆直径', '{0:.6f}'.format(result.outer_diameter), 'mm'),
+        ('齿根圆直径', '{0:.6f}'.format(result.root_diameter), 'mm'),
+        ('实际径向槽深' if result.generation_method == 'nominal_parabolic' else '槽深',
+         '{0:.6f}'.format(result.groove_depth), 'mm'),
+        ('实际槽口弦宽', '{0:.6f}'.format(2.0 * result.groove_half_width), 'mm'),
+        ('齿顶外圆弧长', '{0:.6f}'.format(result.tip_width), 'mm'),
+        ('槽口圆角', '{0:.6f}'.format(result.r_tip), 'mm'),
+    ]
+    dims = result.nominal_parameters
+    if result.generation_method == 'nominal_straight_sided':
+        label = '槽口基准宽' if dims['width_datum'] == 'mouth' else '槽底基准宽'
+        rows.extend([(label, dims['reference_width'], 'mm'),
+                     ('槽底圆角', dims['root_fillet'], 'mm'),
+                     ('两齿侧夹角', dims['included_angle'], 'deg')])
+    elif result.generation_method == 'iso_13050_h_nominal':
+        rows.extend([('槽底半径 R1', dims['root_arc_radius'], 'mm'),
+                     ('槽底圆心偏距 X', dims['root_center_offset'], 'mm'),
+                     ('单侧齿侧角 φ', dims['flank_angle_deg'], 'deg'),
+                     ('外径弦效应修正', dims['chordal_correction'], 'mm')])
+    else:
+        rows.extend([('抛物线系数', dims['parabolic_coefficient'], '1/mm'),
+                     ('槽底顶点偏移 XA', dims['vertex_offset'], 'mm'),
+                     ('基准槽深 hg', dims['datum_depth'], 'mm'),
+                     ('槽底圆弧 RD', dims['floor_radius'], 'mm'),
+                     ('局部坐标 XB / YB', '{frame_xb:g} / {frame_yb:g}'.format(**dims), 'mm'),
+                     ('表列肩点 X′c / Y′c', '{reference_xc:g} / {reference_yc:g}'.format(**dims), 'mm'),
+                     ('外径相切点 X′ / Y′', '{actual_xc:.5f} / {actual_yc:.5f}'.format(**dims), 'mm')])
+    rows.extend([('轮廓段数', len(result.profile_chain), ''),
+                 ('模型范围', ' '.join(result.warnings), ''),
+                 ('资料来源', result.source, '')])
     return rows
 
 

@@ -535,7 +535,11 @@ def test_dialog():
     select_model('5M')
     dlg.update()
 
-    check('5M 齿顶倒角默认推荐 0.50mm', abs(allitems[UI.ID_TIP_FILLET].value * 10.0 - 0.50) < 1e-4)
+    iso_h, err = dlg.solve()
+    check('5M 默认采用 H 型分档', iso_h is not None and abs(iso_h.groove_depth - 2.009) < 1e-8, err)
+    allitems[UI.ID_ISO_H].value = False
+    dlg.update()
+    check('5M 旧版齿顶倒角 0.50mm', abs(allitems[UI.ID_TIP_FILLET].value * 10.0 - 0.50) < 1e-4)
 
     p = dlg.read()
     check('切换型号后参数正确', p['model'] == '5M' and p['pitch'] == 5.0,
@@ -638,15 +642,14 @@ def test_dialog():
     allitems[UI.ID_PITCH].value = 0.5
     dlg.update()
 
-    # --- 未实现系列应被拒绝 ---
+    # --- RPP 采用自己的尺寸和求解器 ---
     fam_dd = allitems[UI.ID_PROFILE]
     for it in fam_dd.listItems._l:
         it.isSelected = it.name.startswith('RPP')
     dlg.update()
     res, err = dlg.solve()
-    check('未实现系列给出明确提示',
-          res is None and '未实现' in err, str(err))
-    print('  未实现系列提示: {0}'.format(err.splitlines()[0]))
+    check('RPP 名义抛物线轮槽可生成',
+          res is not None and res.generation_method == 'nominal_parabolic', str(err))
 
     # 切回 HTD
     for it in fam_dd.listItems._l:

@@ -2,9 +2,9 @@
     "autodeskProduct": "Fusion360",
     "type": "addin",
     "author": "Jeremy",
-    "version": "0.8.0",
+    "version": "1.0.0",
     "description": {
-        "": "同步带轮草图生成器：支持 2GT/3GT/5GT 理论共轭轮槽（原厂带齿尺寸与专利方法，无加工间隙）及 HTD 名义尺寸参考模型。"
+        "": "同步带轮草图生成器，支持 1.5GT/2GT/3GT/5GT 理论共轭轮槽和 HTD、T、AT、英制梯形、RPP 名义轮槽。"
     },
     "supportedOS": "windows|mac",
     "editEnabled": true
